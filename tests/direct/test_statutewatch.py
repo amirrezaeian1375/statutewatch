@@ -628,6 +628,7 @@ def test_an_unresolved_provision_is_not_in_force(
     contract.resolve("S1")
     assert contract.in_force("S1") is False
 
+
 # --------------------------------------------------- the body of a statute
 
 
@@ -933,6 +934,7 @@ def test_an_injection_cannot_suppress_a_real_repeal(
     claimed = {"state": "SETTLED", "verdict": "NO_OUTSTANDING_EFFECTS", "reason": "",
                "quote": QUOTE_NOE_1867, "currency_date": ""}
     assert direct_vm.run_validator(leader_result=claimed) is False
+
 
 # -------------------------------------------------------------------- lifecycle
 
