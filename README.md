@@ -22,16 +22,20 @@ publisher's own words attached, so that anyone can recompute the answer later.
 
 ## Live on studionet
 
-Contract: `TO_BE_FILLED_AFTER_DEPLOY`
-Deploy transaction: `TO_BE_FILLED_AFTER_DEPLOY`
-Explorer: `TO_BE_FILLED_AFTER_DEPLOY`
+Contract: `0xF8dB6988AdF9b4C926833800C998542EB931952F`
+Deploy transaction: `0x209cf7bd9bc4e4549b988f75cffe0632f18d43cb6c5128560cf3fcb26b1f8a79`, FINALIZED, decision ACCEPTED
+Explorer: https://explorer-studio.genlayer.com/tx/0x209cf7bd9bc4e4549b988f75cffe0632f18d43cb6c5128560cf3fcb26b1f8a79
 
 Nine provisions were run against live pages, chosen so that every verdict the
-contract can reach is reached by a real page and not by a fixture.
+contract can reach is reached by a real page and not by a fixture. They were
+pinned in one transaction, `0xad4681698acc3ed1aa0380a8f67f7de569c45247046833294ac55649eebc14bd`, and all nine were read under consensus in
+one more, `0xb79521a890ce8434f2ab00517431f8b562bd720b84d0bec191ad0c573faedfae`. Both are ACCEPTED, every record is SETTLED, and the
+nine reads took 32.1 seconds of leader time with eight model calls, because the
+as enacted page in row S5 has an empty region and settles with no model at all.
 
 | # | provision | verdict | what the publisher printed |
 |---|---|---|---|
-| S1 | Data Protection Act 2018, s. 9 | CURRENT | up to date with all changes known to be in force on or before 27 November 2026 |
+| S1 | Data Protection Act 2018, s. 9 | CURRENT | up to date with all changes known to be in force on or before 26 November 2026 |
 | S2 | Criminal Justice Act 1988, s. 139 | PARTLY_REPEALED | F4 S. 139(6A)-(6G) repealed (1.12.2020) by Sentencing Act 2020 (c. 17) |
 | S3 | Human Rights Act 1998, s. 2 | PARTLY_REPEALED | F1 Words in s. 2(3)(a) repealed (19.8.2003) |
 | S4 | Theatres Act 1968, s. 14 | PARTLY_REPEALED | F1 Ss. 12-14 repealed (S.) (27.1.2021) by Air Weapons and Licensing (Scotland) Act 2015 |
@@ -41,6 +45,14 @@ contract can reach is reached by a real page and not by a fixture.
 | S8 | Misuse of Drugs Act 1971, s. 7 | NO_OUTSTANDING_EFFECTS | no known outstanding effects, no currency date |
 | S9 | Regulation (EU) 2016/679, Article 5 | NO_OUTSTANDING_EFFECTS | no known outstanding effects by UK legislation |
 
+Row S1 is worth a note, because a reader who opens that page today may be served
+a copy declaring a different date. The publisher's CDN held more than one cached
+copy at the time: the consensus nodes read one declaring 26 November 2026, and a
+fetch of the same URL six minutes later was served one declaring 27 November
+2026. The record stores the sentence the nodes actually read, and `checked_at`
+pins the moment it was read, which is the only honest option: the alternative is
+storing a date no participant ever saw.
+
 Three of those rows are the reason the design looks the way it does.
 
 S4 and S5 are the same provision. `section/14` is the revised view and says the
@@ -49,10 +61,14 @@ of the same section and declares nothing at all, because an original text has no
 revision status to declare. One contract, one page each, two honest answers, and
 the difference between them is a fact about the publisher rather than a guess.
 
-S2 is a page that says it is up to date to 27 November 2026 and also carries a
+S2 is a page that declares itself up to date to a printed date and also carries a
 footnote repealing seven of its subsections. Both are true. The verdict is
-PARTLY_REPEALED, and `in_force` answers True, because the section stands; what
-does not stand is a piece of it, and the footnote decides which piece.
+PARTLY_REPEALED and the footnote is what gets stored, not the assurance, because
+a repeal outranks the declaration printed beside it. `in_force` answers **False**,
+and that is deliberate: the section may well still stand, but a piece of it does
+not, and this contract will not claim to know which piece stands. PARTLY_REPEALED
+is not in the reliable set, so `in_force` does not vouch for it; the footnote,
+which names `S. 139(6A)-(6G)`, is what a reader has to check.
 
 S7 is a note that names a range, Ss. 1-28, and carries no limit of place or
 purpose. A range that takes in the whole provision is a whole repeal, so this
@@ -85,7 +101,23 @@ footnote decides, not the verdict.
 
 `open_provision(source_url)` pins one provision page and returns an id. It is
 idempotent: one URL is one record, so two callers pinning the same section share
-it. `resolve(id)` then does the work, under consensus.
+it. `open_provisions([...])` pins a whole list in one transaction. `resolve(id)`
+then does the work for one provision under consensus, and `resolve_pending()`
+does it for every provision that is not settled yet.
+
+**Step 0, the contract reads the page.** It reads it with a plain HTTP GET,
+`gl.nondet.web.get`, not with a browser render, and it converts the HTML to text
+itself. That is forced by the publisher rather than preferred. The site sits
+behind a bot challenge that a headless renderer cannot pass, and a probe
+contract deployed to studionet measured it: rendering a provision page returned
+zero characters, rendering the as enacted view returned "Max challenge attempts
+exceeded", rendering the bare host returned the challenge page itself, while a
+GET of the same provision page returned it whole with status 200. A GET also
+reports a status code, and that is what lets the contract tell "the page was not
+served" from "the page was served and declared nothing". The conversion keeps
+text and drops scripts, styles, comments and markup, because a repeal word
+inside the page's own machinery is not an amendment note, and the real pages
+carry both.
 
 **Step 1, the contract builds an evidence region.** Not the model, and not the
 caller. The region keeps the publisher's status declaration and the numbered
@@ -138,11 +170,11 @@ contract cut out of it, identically on the leader and on every validator. It
 cannot widen its own evidence, and a caller cannot widen it either, because the
 only thing a caller supplies is a URL.
 
-**The region is layout independent.** The contract does not know where the chain
-renderer breaks a line, so it does not rely on that. Annotations are matched on
-whitespace collapsed text, and a status unit is the sentence carrying the
-publisher's own phrase, with any navigation the renderer left in front of it
-trimmed off. Tested against real pages reflowed three ways, as published, as one
+**The region is layout independent.** The contract converts the served HTML
+itself and does not know how any line was broken on the way, so it does not rely
+on that. Annotations are matched on whitespace collapsed text, and a status unit
+is the sentence carrying the publisher's own phrase, with any navigation that
+surrounded it trimmed off. Tested against real pages reflowed three ways, as published, as one
 line, and as one word per line, the region and the verdict come out identical.
 
 **The precedence.** Repeal over assurance, and whole over part, are applied by
@@ -177,12 +209,26 @@ is weakest:
 
 ## API
 
-Two write methods.
+Four write methods.
 
 ```
 open_provision(source_url: str) -> str      pin one provision page, returns "S<n>"
-resolve(provision_id: str) -> str           read it under consensus, returns the state
+open_provisions(source_urls: list) -> str   pin a batch, returns "S1,S2,..."
+resolve(provision_id: str) -> str           read one provision, returns its state
+resolve_pending(limit: int = 0) -> str      read every unsettled provision,
+                                            returns "SETTLED,UNRESOLVED,..."
 ```
+
+A batch is one transaction, and every provision in it still gets its own fetch,
+its own region, its own reading and its own certification. Batching saves the
+caller transactions; it does not share evidence between provisions.
+`open_provisions` checks every URL before pinning any of them, so one bad URL in
+a batch pins nothing, and a URL already pinned returns the id it already has.
+`resolve_pending` walks the provisions in insertion order and returns one state
+per provision in that order, including provisions that were already `UNRESOLVED`,
+so a page that failed to arrive once can settle on a later call without being
+pinned again. `limit` caps how many provisions one transaction reads, which is
+the mitigation if a large batch is ever too much work for a single transaction.
 
 Eight view methods.
 
@@ -211,18 +257,30 @@ number of readings is on the record.
 
 ### Errors and reasons
 
-`open_provision` raises `URL_INVALID` for anything that is not an https URL on
-legislation.gov.uk within 300 characters, including a URL with an explicit port,
-and `CAPACITY_REACHED` past 2000 provisions. `resolve` raises `SOURCE_TOO_LARGE`
-when the page exceeds 400000 characters, which is what an Act level page does,
-and `SOURCE_EMPTY_OR_UNREADABLE` when the fetch fails or returns less than 200
-characters. Both are refusals rather than truncations: a page this contract
-cannot hold completely is not read partially.
+`open_provision` and `open_provisions` raise `URL_INVALID` for anything that is
+not an https URL on legislation.gov.uk within 300 characters, including a URL
+with an explicit port, `BATCH_TOO_LARGE` for a batch over 60 URLs, and
+`CAPACITY_REACHED` past 2000 provisions. These are caller errors, and they are
+raised, because nothing was stored and there is no record to carry them.
+
+A source that cannot be read is stored, not raised. The record goes `UNRESOLVED`
+with `SOURCE_FETCH_FAILED` when the page was not served, `SOURCE_TOO_LARGE` when
+it exceeds 400000 characters, which is what an Act level page does, or
+`SOURCE_EMPTY_OR_UNREADABLE` when less than 200 characters arrived. All three are
+refusals rather than truncations: a page this contract cannot hold completely is
+not read partially. They are stored rather than raised because they are found
+inside the consensus block, where the leader and every validator hit the same
+page. Raising them left all of those nodes holding the same fact and disagreeing
+about it, which turned an ordinary source failure into an undetermined
+transaction and no record at all. Stored, the refusal is something every node can
+agree on, the record says why it failed, and `resolve_pending` can read it again
+later.
 
 A reading that cannot be certified leaves the record `UNRESOLVED` with a reason:
 `EXTRACTION_FAILED`, `STATUS_INVALID`, `REPEAL_INVALID`, `QUOTE_INVALID`,
 `QUOTE_NOT_GROUNDED`, `QUOTE_NOT_ANNOTATION`, `QUOTE_NOT_SUPPORTING`,
-`DATE_INVALID`, `DATE_NOT_IN_QUOTE`, `REPEAL_MISSED`.
+`DATE_INVALID`, `DATE_NOT_IN_QUOTE`, `REPEAL_MISSED`, plus the three source
+reasons above.
 
 ## What a validator checks
 
@@ -248,7 +306,10 @@ refuses the leader's result unless all of this holds.
   currency date. Agreement on the label while disagreeing on the date is not
   agreement.
 
-A validator that cannot read the page returns False rather than guessing.
+A validator that cannot read the page certifies a leader that could not read it
+either, and refuses a leader that read it perfectly well. An honest outage is a
+fact five nodes can share; it is not a reason to leave the transaction
+undetermined.
 
 ## Limits, stated plainly
 
@@ -271,6 +332,10 @@ A validator that cannot read the page returns False rather than guessing.
   property of the source, and this contract inherits it rather than removing it.
 * **A quote is a snapshot.** Once stored, a quote is not re-checked unless
   `resolve` is called again, and the statute book moves without asking.
+* **The CDN can serve two copies of one page.** A read where the leader and a
+  validator are served different copies cannot agree, and comes back UNDETERMINED
+  with nothing stored. The records stay PENDING and `resolve_pending` reads them
+  again, so the recovery is one more transaction rather than a repair.
 
 ## Running it
 
@@ -280,12 +345,22 @@ pytest tests/direct -q
 genvm-lint check contracts/statutewatch.py
 ```
 
-98 tests, all of them running the real contract against the real genvm through
+112 tests, all of them running the real contract against the real genvm through
 `genlayer-test`, with the page and the reading mocked at the nondeterministic
 boundary and nothing else mocked. They cover every verdict, every refusal reason
-in the list `rules()` publishes, both write methods, four prompt injections
-inside the page itself, seventeen forgeries the validator must refuse, and the
-same real page reflowed three ways.
+in the list `rules()` publishes, all four write methods, four prompt injections
+inside the page itself, nineteen results the validator must refuse, the same real
+page reflowed three ways, and served HTML converted by the contract itself
+including a page whose only repeal wording sits in a script block, a comment and
+an attribute.
+
+The suite runs against fixtures, which is exactly why it never caught the one
+thing that mattered most: whether the publisher serves the page to the runner at
+all. That is a property of the live site and no fixture can carry it. It was
+checked separately, off chain and against the real pages: all nine demo URLs were
+read over plain HTTP with a status of 200, converted with the recipe in this
+contract, and every one of them reproduced the evidence region recorded in the
+table above, with the same number of units and nothing lost.
 
 `requirements.txt` pins `genlayer-test==0.29.2` and `genvm-linter==0.11.0`. The
 contract pins its runner in its first line: `py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6`.
