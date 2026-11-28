@@ -10,10 +10,14 @@ published list whenever a read cannot be certified.
 
 ## Live on studionet
 
-Contract: `TO_BE_FILLED_AFTER_DEPLOY`
-Deploy transaction: `TO_BE_FILLED_AFTER_DEPLOY`
-Wallet: `TO_BE_FILLED_AFTER_DEPLOY`
-Explorer: `TO_BE_FILLED_AFTER_DEPLOY`
+Contract: `0xF8dB6988AdF9b4C926833800C998542EB931952F`
+Deploy transaction: `0x209cf7bd9bc4e4549b988f75cffe0632f18d43cb6c5128560cf3fcb26b1f8a79`, FINALIZED, decision ACCEPTED, 2026-11-28T03:22:14Z
+Wallet: `0x1C95Ba0bC5EccCe362eaEb8aD5aD5F60B9604d4f`
+Explorer: https://explorer-studio.genlayer.com/tx/0x209cf7bd9bc4e4549b988f75cffe0632f18d43cb6c5128560cf3fcb26b1f8a79
+
+The deployed code was read back out of the deploy receipt and compared with the
+file the tests run against: 56,116 bytes of CRLF on chain against 54,709 bytes of
+LF locally, byte identical once line endings are normalised, runner pin intact.
 
 ### The demo: every verdict, on live pages
 
@@ -23,17 +27,34 @@ the same section of the same Act seen twice.
 
 | # | provision page | verdict | in_force | evidence stored, verbatim |
 |---|---|---|---|---|
-| S1 | /ukpga/2018/12/section/9 | CURRENT | true | Data Protection Act 2018, Section 9 is up to date with all changes known to be in force on or before 27 November 2026. |
-| S2 | /ukpga/1988/33/section/139 | PARTLY_REPEALED | false | F4 S. 139(6A)-(6G) repealed (1.12.2020) by Sentencing Act 2020 (c. 17) , s. 416(1) , Sch. 28 |
-| S3 | /ukpga/1998/42/section/2 | PARTLY_REPEALED | false | F1 Words in s. 2(3)(a) repealed (19.8.2003) by The Secretary of State for Constitutional Affairs Order 2003 (S. I. 2003/1887) , art. 9 |
-| S4 | /ukpga/1968/54/section/14 | PARTLY_REPEALED | false | F1 Ss. 12-14 repealed (S.) (27.1.2021) by Air Weapons and Licensing (Scotland) Act 2015 (asp 10) , ss. 74(3) , 88(2) |
+| S1 | /ukpga/2018/12/section/9 | CURRENT | true | Data Protection Act 2018, Section 9 is up to date with all changes known to be in force on or before 26 November 2026. |
+| S2 | /ukpga/1988/33/section/139 | PARTLY_REPEALED | false | F4 S. 139(6A)-(6G) repealed (1.12.2020) by Sentencing Act 2020 (c. 17) , s. 416(1) , Sch. 28 (with ss. 413(4) (5) , 416(7) , Sch. 27 ); S.I. 2020/1236 , reg. 2 |
+| S3 | /ukpga/1998/42/section/2 | PARTLY_REPEALED | false | F1 Words in s. 2(3)(a) repealed (19.8.2003) by The Secretary of State for Constitutional Affairs Order 2003 (S. I. 2003/1887) , art. 9 , Sch. 2 para. 10(2) |
+| S4 | /ukpga/1968/54/section/14 | PARTLY_REPEALED | false | F1 Ss. 12-14 repealed (S.) (27.1.2021) by Air Weapons and Licensing (Scotland) Act 2015 (asp 10) , ss. 74(3) , 88(2) ; S.S.I. 2019/99 , art. 2(2) (with art. 3 ) |
 | S5 | /ukpga/1968/54/section/14/enacted | NOT_STATED | false | (empty, and no model was called) |
 | S6 | /ukpga/1867/35/section/1 | REPEALED | false | F1 S. 1 repealed by Administration of Justice (Miscellaneous Provisions) Act 1933 (c. 36) , Sch. 3 |
-| S7 | /ukpga/1985/6/section/1 | REPEALED | false | F1 Ss. 1-28 repealed (1.10.2009) by Companies Act 2006 (c. 46) , ss.1295 , 1300 , Sch. 16 |
+| S7 | /ukpga/1985/6/section/1 | REPEALED | false | F1 Ss. 1-28 repealed (1.10.2009) by Companies Act 2006 (c. 46) , ss.1295 , 1300 , Sch. 16 ; S.I. 2008/2860 , art. 4 , Sch. 1 (as amended by S.I. 2009/1941 , art. 13(1)(a) ) (with arts. 5, 7, 8, Sch. 2 (as amended by S.I. 2009/1802 , art. 18 , Sch. )) |
 | S8 | /ukpga/1971/38/section/7 | NO_OUTSTANDING_EFFECTS | true | There are currently no known outstanding effects for the Misuse of Drugs Act 1971, Section 7. |
 | S9 | /eur/2016/679/article/5 | NO_OUTSTANDING_EFFECTS | true | There are currently no known outstanding effects by UK legislation for Regulation (EU) 2016/679 of the European Parliament and of the Council, Article 5. |
 
-Transaction hashes: `TO_BE_FILLED_AFTER_DEPLOY`
+Every row above was written by two transactions, and both are ACCEPTED:
+
+| what | transaction | leader result | leader time | calls |
+|---|---|---|---|---|
+| pinned all nine pages | `0xad4681698acc3ed1aa0380a8f67f7de569c45247046833294ac55649eebc14bd` | `S1,S2,S3,S4,S5,S6,S7,S8,S9` | 241 ms | 101 storage reads |
+| read all nine under consensus | `0xb79521a890ce8434f2ab00517431f8b562bd720b84d0bec191ad0c573faedfae` | `SETTLED` nine times | 32,107 ms | 424 storage reads, 8 model calls |
+
+Eight model calls for nine provisions is the design working: S5 is the as enacted
+page whose region is empty, and an empty region settles NOT_STATED with no model
+involved. Both transactions were agreed by the two validators that voted, with
+the identical result string, and two validators were idle. Every record carries
+`checked_at` 2026-11-28T17:35:11.727597Z and `version` 1.
+
+Before the batch writes existed the same nine provisions cost eighteen
+transactions, and every one of the nine reads came back UNDETERMINED because the
+page was fetched with `web.render`, which this publisher does not serve to a
+headless browser. Both are described under Rule 5 and under the fourth and fifth
+holes below.
 
 ### The three rows that explain the design
 
@@ -47,11 +68,16 @@ cannot express both at once; this contract stores both, each with its own source
 URL and its own evidence.
 
 **S2 declares itself current and carries a repeal anyway.** The page says the
-text is up to date with all changes known to be in force on or before 27 November
-2026, and it also prints a footnote repealing subsections (6A) to (6G). Both are
-true. The contract settles PARTLY_REPEALED, stores the footnote, and answers
-`in_force` true, because the section stands. What does not stand is a piece of
-it, and this contract will not guess which piece: that is the footnote's job.
+text is up to date with all changes known to be in force on or before a printed
+date, and it also prints a footnote repealing subsections (6A) to (6G). Both are
+true. The contract settles PARTLY_REPEALED and stores the footnote, not the
+assurance, and it stores no currency date, because a date belongs to a CURRENT
+verdict and this one is not CURRENT. `in_force` answers **false**, and that is
+deliberate: the section may well still stand, but a piece of it does not, and
+this contract will not claim to know which piece stands. Guessing which part of a
+partly repealed provision is in force is exactly the inference the design
+refuses, so PARTLY_REPEALED is not in the reliable set. What the footnote names,
+`S. 139(6A)-(6G)`, is what a reader has to check.
 
 **S7 is a range with no limit.** `Ss. 1-28 repealed (1.10.2009) by Companies Act
 2006` names a range that takes in the whole provision and carries no territorial
@@ -60,8 +86,24 @@ length, decides.
 
 ### What the chain stored, verbatim
 
-`TO_BE_FILLED_AFTER_DEPLOY` - the full records as returned by `get_provision`,
-including `checked_at` and `version`, are pasted here after the demo runs.
+`get_provision` for each of the nine, read back after the second transaction and
+pasted exactly as returned, field order included, with one edit: each
+`source_url` is shortened to its path so the block fits the page.
+
+```
+{"checked_at": "2026-11-28T17:35:11.727597Z", "currency_date": "26 November 2026", "id": "S1", "owner": "0x1c95ba0bc5eccce362eaeb8ad5ad5f60b9604d4f", "quote": "Data Protection Act 2018, Section 9 is up to date with all changes known to be in force on or before 26 November 2026.", "reason": "", "source_url": "/ukpga/2018/12/section/9", "state": "SETTLED", "verdict": "CURRENT", "version": 1}
+{"checked_at": "2026-11-28T17:35:11.727597Z", "currency_date": "", "id": "S2", "owner": "0x1c95ba0bc5eccce362eaeb8ad5ad5f60b9604d4f", "quote": "F4 S. 139(6A)-(6G) repealed (1.12.2020) by Sentencing Act 2020 (c. 17) , s. 416(1) , Sch. 28 (with ss. 413(4) (5) , 416(7) , Sch. 27 ); S.I. 2020/1236 , reg. 2", "reason": "", "source_url": "/ukpga/1988/33/section/139", "state": "SETTLED", "verdict": "PARTLY_REPEALED", "version": 1}
+{"checked_at": "2026-11-28T17:35:11.727597Z", "currency_date": "", "id": "S3", "owner": "0x1c95ba0bc5eccce362eaeb8ad5ad5f60b9604d4f", "quote": "F1 Words in s. 2(3)(a) repealed (19.8.2003) by The Secretary of State for Constitutional Affairs Order 2003 (S. I. 2003/1887) , art. 9 , Sch. 2 para. 10(2)", "reason": "", "source_url": "/ukpga/1998/42/section/2", "state": "SETTLED", "verdict": "PARTLY_REPEALED", "version": 1}
+{"checked_at": "2026-11-28T17:35:11.727597Z", "currency_date": "", "id": "S4", "owner": "0x1c95ba0bc5eccce362eaeb8ad5ad5f60b9604d4f", "quote": "F1 Ss. 12-14 repealed (S.) (27.1.2021) by Air Weapons and Licensing (Scotland) Act 2015 (asp 10) , ss. 74(3) , 88(2) ; S.S.I. 2019/99 , art. 2(2) (with art. 3 )", "reason": "", "source_url": "/ukpga/1968/54/section/14", "state": "SETTLED", "verdict": "PARTLY_REPEALED", "version": 1}
+{"checked_at": "2026-11-28T17:35:11.727597Z", "currency_date": "", "id": "S5", "owner": "0x1c95ba0bc5eccce362eaeb8ad5ad5f60b9604d4f", "quote": "", "reason": "", "source_url": "/ukpga/1968/54/section/14/enacted", "state": "SETTLED", "verdict": "NOT_STATED", "version": 1}
+{"checked_at": "2026-11-28T17:35:11.727597Z", "currency_date": "", "id": "S6", "owner": "0x1c95ba0bc5eccce362eaeb8ad5ad5f60b9604d4f", "quote": "F1 S. 1 repealed by Administration of Justice (Miscellaneous Provisions) Act 1933 (c. 36) , Sch. 3", "reason": "", "source_url": "/ukpga/1867/35/section/1", "state": "SETTLED", "verdict": "REPEALED", "version": 1}
+{"checked_at": "2026-11-28T17:35:11.727597Z", "currency_date": "", "id": "S7", "owner": "0x1c95ba0bc5eccce362eaeb8ad5ad5f60b9604d4f", "quote": "F1 Ss. 1-28 repealed (1.10.2009) by Companies Act 2006 (c. 46) , ss.1295 , 1300 , Sch. 16 ; S.I. 2008/2860 , art. 4 , Sch. 1 (as amended by S.I. 2009/1941 , art. 13(1)(a) ) (with arts. 5, 7, 8, Sch. 2 (as amended by S.I. 2009/1802 , art. 18 , Sch. ))", "reason": "", "source_url": "/ukpga/1985/6/section/1", "state": "SETTLED", "verdict": "REPEALED", "version": 1}
+{"checked_at": "2026-11-28T17:35:11.727597Z", "currency_date": "", "id": "S8", "owner": "0x1c95ba0bc5eccce362eaeb8ad5ad5f60b9604d4f", "quote": "There are currently no known outstanding effects for the Misuse of Drugs Act 1971, Section 7.", "reason": "", "source_url": "/ukpga/1971/38/section/7", "state": "SETTLED", "verdict": "NO_OUTSTANDING_EFFECTS", "version": 1}
+{"checked_at": "2026-11-28T17:35:11.727597Z", "currency_date": "", "id": "S9", "owner": "0x1c95ba0bc5eccce362eaeb8ad5ad5f60b9604d4f", "quote": "There are currently no known outstanding effects by UK legislation for Regulation (EU) 2016/679 of the European Parliament and of the Council, Article 5.", "reason": "", "source_url": "/eur/2016/679/article/5", "state": "SETTLED", "verdict": "NO_OUTSTANDING_EFFECTS", "version": 1}
+```
+
+`in_force` is a separate view and answers true for S1, S8 and S9 and false for
+the other six, which is the reliable set and nothing else.
 
 ## Why this belongs in Intelligent Contracts
 
@@ -105,9 +147,9 @@ check. The stored record carries the source URL, the verdict, the publisher's ow
 sentence, and the date the publisher printed, so the answer is re-derivable by a
 stranger years later.
 
-**Readable source and real tests.** 1,152 lines including a 137 line module
-docstring that states the problem, the design and the honest limits. 98 direct VM
-tests, linter clean at 10 methods (8 view, 2 write), and no test reaches the
+**Readable source and real tests.** 1,405 lines including a 136 line module
+docstring that states the problem, the design and the honest limits. 112 direct
+VM tests, linter clean at 12 methods (8 view, 4 write), and no test reaches the
 network: every page is a hermetic fixture shaped like the real provision pages
 this was built against, and the real pages were used to derive the fixtures.
 
@@ -133,7 +175,8 @@ corrected by the publisher's own grammar.
 
 The evidence region is also built differently from a document audit. It is tiny:
 one or two units, between 96 and 344 characters on the nine pages above, out of
-pages that render to 8,000 to 21,000 characters. Everything the statute itself
+pages that serve 29,207 to 76,022 bytes of HTML and convert to 7,248 to 18,791
+characters of text. Everything the statute itself
 says is excluded, which is what makes the region trustworthy: a sentence of an
 Act is not evidence about that Act.
 
@@ -194,9 +237,11 @@ vocabulary, a result that is not a dict, a result that is not a Return, a
 validator that cannot fetch at all, and a validator that reads a republished page
 and rejects the older claim.
 
-**Rule 5, prove it on the real chain.** Nine transactions above, on nine live
-provision pages, reaching all five verdicts, with the deployed code diffed
-against the tested file.
+**Rule 5, prove it on the real chain.** Two transactions above: one that pins
+nine live provision pages in a batch and one that reads all nine under consensus,
+reaching all five verdicts, with the deployed code diffed against the tested
+file. Before that, the first nine were pinned one at a time and resolved one at a
+time, eighteen transactions, which is what exposed the last two holes below.
 
 **Rule 6, read it as a skeptic.** What can a malicious leader do, and who catches
 it: it can claim a whole repeal from a note about a subsection, and every
@@ -208,8 +253,10 @@ contiguity check catches it. It can report no repeal and let the assurance settl
 the provision as clean, and the contract's own note count catches it before the
 validator is even asked.
 
-Three holes were found and closed after the first full pass, and all three were
-found by a check that was not a test of the happy path.
+Five holes were found and closed after the first full pass. The first three were
+found by a check that was not a test of the happy path. The last two were found
+on studionet, by running the demo, and they were invisible to every local test
+that passed.
 
 The first was subject granularity. A territorial qualifier such as `(S.)` was
 being used to decide whole against partial, and that missed `S. 139(6A)-(6G)
@@ -221,17 +268,59 @@ subject of the note, the text between its label and its effect word.
 
 The second was the missed repeal described under Rule 3.
 
-The third was renderer dependence, and it is the one that would have been
-invisible until deploy. The status unit was a line of the rendered page. The
-contract never sees the page: it sees whatever `gl.nondet.web.render` returns,
-and that renderer's line breaking is its own business. A page handed back as one
-long line glues the title, the view selector and the declaration into a single
-unit, and a quote copied from the declaration then has nowhere to ground, so
-every provision would have settled UNRESOLVED with QUOTE_NOT_GROUNDED. The status
-unit is now the sentence carrying the publisher's own phrase, with any navigation
-in front of it trimmed, and there is a parametrized test that reflows real pages
-three ways, as published, as one line and as one word per line, and requires the
-same verdict and the same quote from all three.
+The third was layout dependence, and it is the one that would have been invisible
+until deploy. The status unit was a line of the page. The contract never sees the
+page: it sees text that arrived from somewhere else, and how that text was broken
+into lines is not this contract's business. A page handed back as one long line
+glues the title, the view selector and the declaration into a single unit, and a
+quote copied from the declaration then has nowhere to ground, so every provision
+would have settled UNRESOLVED with QUOTE_NOT_GROUNDED. The status unit is now the
+sentence carrying the publisher's own phrase, with any navigation in front of it
+trimmed, and there is a parametrized test that reflows real pages three ways, as
+published, as one line and as one word per line, and requires the same verdict
+and the same quote from all three.
+
+The fourth is that the publisher does not serve its pages to a rendered fetch.
+The contract read the page with `gl.nondet.web.render`, the documented way to
+fetch web content, and every local test passed because the tests mock that call
+and hand it the page. On studionet it returned nothing. A probe contract was
+deployed to measure the failure rather than guess at it, and it reported, for the
+same nine URLs the demo uses: `render` in text mode on a provision page, on the
+site root and on the bare host, 0 characters; `render` in html mode, 772
+characters of an AWS WAF challenge reading "not a robot" and calling
+`AwsWafIntegration.checkForceRefresh()`; `render` on the as enacted view, 70
+characters reading "Max challenge attempts exceeded"; and `render` with
+`wait_after_loaded="3s"`, 4,675 characters containing the declaration, from a
+host that had just exhausted its challenge attempts elsewhere. One plain GET of
+the same provision page returned 40,036 characters with status 200. The site
+challenges the headless browser and serves the HTTP client, which is also what
+the platform's own documentation advises for a static page: prefer `web.get`.
+The contract now reads with `web.get` and converts the HTML itself, dropping
+scripts, styles, comments and markup, so a repeal word sitting in the page's own
+machinery cannot become a note. A GET also reports a status, and the runner
+reports it as an integer, which is why the status check is written against both
+shapes rather than assuming text. All nine demo pages were then re-read off chain
+over plain HTTP and every one reproduced the region recorded in the table above,
+with the same unit count and nothing lost, which is what made the change safe to
+make at all.
+
+The fifth is that a source failure raised inside consensus is not a refusal, it
+is an undetermined transaction. The eighteen demo transactions all reached
+FINALIZED and nine of them pinned a provision correctly, but every `resolve`
+failed the same way: the leader reported SOURCE_EMPTY_OR_UNREADABLE, the
+validators reported the identical string, and they still voted disagree, so the
+transaction closed UNDETERMINED with nothing stored and no record to read. The
+cause was the fourth hole, and the shape of the failure was the raise. A reason
+found inside the consensus block is a fact the leader and every validator reach
+independently, and raising it turns agreement about the fact into disagreement
+about the exception, which the runner cannot settle. The three source reasons are
+now stored on the record instead: the state goes UNRESOLVED, the record says
+exactly which refusal it was, the validators certify a leader that hit the same
+refusal and refuse one that read the page successfully, and `resolve_pending`
+walks those records again later so a page that did not arrive once can settle on
+a second pass without anybody pinning it again. Both batch writes came out of
+this too: eighteen transactions to read nine provisions is a poor way to spend a
+demo, and after the fix the same nine provisions are two transactions.
 
 What happens when the page changes after the record is stored: the record stays
 true about `checked_at`, and a re-resolve produces a new verdict, a new quote and
@@ -244,11 +333,12 @@ verdict and to carry the date for a current one.
 * **Only legislation.gov.uk.** Both bare and www hosts, https only, no explicit
   port and no credentials, because either is a way to point a reader somewhere
   else while a URL still looks official.
-* **A provision page, not a whole Act.** An Act level page renders past 400,000
-  characters and is refused with SOURCE_TOO_LARGE rather than truncated. The Data
-  Protection Act 2018 as a whole renders to 1,344,647 characters with 2,242
-  annotations; reading that under consensus would mean reading a fragment of it
-  and calling the fragment a verdict.
+* **A provision page, not a whole Act.** An Act level page is served past the
+  400,000 character cap and is refused with SOURCE_TOO_LARGE rather than
+  truncated. The Data Protection Act 2018 as a whole serves 5,501,678 characters
+  of HTML, converting to 1,221,462 characters of text carrying 2,242 annotations;
+  reading that under consensus would mean reading a fragment of it and calling
+  the fragment a verdict.
 * **Only annotated repeals.** Repeal is established from the annotations the
   publisher numbers F, I, C, E, M, P and X. A repeal the publisher has not yet
   annotated is invisible here, and the provision settles on its status
@@ -265,6 +355,19 @@ verdict and to carry the date for a current one.
 * **The publisher's own caveat is inherited.** Every page on the site carries
   "Revised legislation carried on this site may not be fully up to date." That is
   a property of the source and this contract does not remove it.
+* **The publisher's CDN serves more than one copy of a page.** The nine records
+  above were written at 2026-11-28T17:35:11Z, and the S1 page the consensus nodes
+  were served declared "on or before 26 November 2026". Six minutes later a
+  reader opening the same URL was served a copy declaring 27 November 2026, from
+  a different cache state: `x-cache: Hit from cloudfront`, `age: 18421`,
+  `last-modified: Thu, 26 Nov 2026 17:05:01 GMT`. The record quotes the copy the
+  nodes actually read and `checked_at` pins the moment, which is the honest thing
+  to store; the alternative is a date no participant ever saw. The same fact has a
+  cost, and it is stated rather than hidden: if a leader and a validator are
+  served different copies, the quote is not grounded in the validator's own fetch,
+  the validator refuses, and the transaction comes back UNDETERMINED with nothing
+  stored. The records stay PENDING in that case, and `resolve_pending` reads them
+  again, so the recovery is one more transaction rather than a repair.
 * **One URL, one record.** A provision published under several URLs, such as a
   point in time view, is several records. That is intended: they are different
   pages with different declarations.
@@ -276,8 +379,8 @@ verdict and to carry the date for a current one.
 
 ```
 pip install -r requirements.txt
-python -m pytest tests/direct -q           # 98 passed
-genvm-lint check contracts/statutewatch.py # Lint passed, Validation passed, 10 methods
+python -m pytest tests/direct -q           # 112 passed
+genvm-lint check contracts/statutewatch.py # Lint passed, Validation passed, 12 methods
 ```
 
 Reading the live contract needs no key:
@@ -290,13 +393,32 @@ readContract(address, "get_provision", ["S2"])
 readContract(address, "in_force", ["S1"])
 ```
 
-Writing needs a funded account on studionet:
+Writing needs a funded account on studionet. One provision:
 
 ```
 open_provision("https://www.legislation.gov.uk/ukpga/1988/33/section/139")
 resolve("S1")
 ```
 
+All nine, in two transactions:
+
+```
+open_provisions(["https://www.legislation.gov.uk/ukpga/2018/12/section/9",
+                 "https://www.legislation.gov.uk/ukpga/1988/33/section/139",
+                 ...])
+resolve_pending()
+```
+
 The nine demo pages are ordinary public URLs and can be opened in a browser to
 check any row of the table above by eye. Each one prints the sentence stored in
-the evidence column, on the page, in the place the contract found it.
+the evidence column, on the page, in the place the contract found it, with one
+exception that the limits above describe rather than hide: the publisher's CDN can
+serve a copy whose currency date differs from the copy the consensus nodes read,
+which is what row S1 records, and `checked_at` is what pins it.
+
+In the Studio the `source_urls` field of `open_provisions` is typed as a JSON
+array, because that is what the schema reports for a Python `list` and the Studio
+parses that field's text as JSON, while `open_provision` takes the bare URL with
+no quotes and `limit` is an integer field left at 0. Both transactions above were
+rehearsed for free in the Studio's Simulation Mode before they were sent, which
+runs the leader path and stores nothing.
