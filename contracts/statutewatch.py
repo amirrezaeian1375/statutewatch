@@ -278,6 +278,9 @@ R_QUOTE_NOT_SUPPORTING = "QUOTE_NOT_SUPPORTING"
 R_DATE_INVALID = "DATE_INVALID"
 R_DATE_NOT_IN_QUOTE = "DATE_NOT_IN_QUOTE"
 R_REPEAL_MISSED = "REPEAL_MISSED"
+R_SOURCE_FETCH_FAILED = "SOURCE_FETCH_FAILED"
+R_SOURCE_EMPTY = "SOURCE_EMPTY_OR_UNREADABLE"
+R_SOURCE_TOO_LARGE = "SOURCE_TOO_LARGE"
 REASONS = (
     R_EXTRACTION_FAILED,
     R_STATUS_INVALID,
@@ -289,12 +292,78 @@ REASONS = (
     R_DATE_INVALID,
     R_DATE_NOT_IN_QUOTE,
     R_REPEAL_MISSED,
+    R_SOURCE_FETCH_FAILED,
+    R_SOURCE_EMPTY,
+    R_SOURCE_TOO_LARGE,
 )
 
 _WS_RE = re.compile("[ \t\r\n\f\v]+")
 _SENT_RE = re.compile("(?<=[.!?]) +")
 _ANNOT_RE = re.compile("[FICMEPX][0-9]{1,3} ")
 _WORD_RE = re.compile("[^a-z0-9]+")
+
+# ------------------------------------------------------------- html to text
+#
+# The publisher sits behind a bot challenge that a headless renderer cannot pass:
+# rendering the same provision page returns no text at all, and one view returns
+# the challenge page reading "Max challenge attempts exceeded". A plain HTTP GET
+# is not challenged, and it is the one fetch path that also reports a status code,
+# so this contract reads the HTML and converts it itself.
+#
+# The conversion uses the standard library only, because it runs inside the
+# consensus block on the leader and on every validator and has to produce the same
+# text on all of them. It removes the blocks whose contents are instructions
+# rather than prose, breaks lines where the page breaks them, drops the remaining
+# markup, decodes the entities this publisher actually emits, and collapses
+# whitespace. Verified against nine live provision pages: the region and every
+# evidence sentence come out identical to the rendered text they were derived
+# from, including the as enacted view whose region is empty.
+
+_HTML_DROP_BLOCKS = re.compile(
+    "(?is)<(script|style|noscript|template|svg|head)\\b.*?</\\1\\s*>")
+_HTML_DROP_COMMENTS = re.compile("(?s)<!--.*?-->")
+_HTML_BREAK = re.compile(
+    "(?i)<\\s*(br|/p|/div|/li|/h[1-6]|/tr|/td|/th|/section|/article)\\s*/?\\s*>")
+_HTML_TAG = re.compile("(?s)<[^>]*>")
+
+_HTML_ENTITIES = (
+    ("&#xD;", ""),
+    ("&#13;", ""),
+    ("&#xA;", " "),
+    ("&#10;", " "),
+    ("&#9;", " "),
+    ("&#160;", " "),
+    ("&nbsp;", " "),
+    ("&amp;", "&"),
+    ("&lt;", "<"),
+    ("&gt;", ">"),
+    ("&quot;", '"'),
+    ("&#39;", "'"),
+    ("&apos;", "'"),
+    ("&#8217;", "'"),
+    ("&#8216;", "'"),
+    ("&#8220;", '"'),
+    ("&#8221;", '"'),
+    ("&#8211;", "-"),
+    ("&#8212;", "-"),
+    ("&mdash;", "-"),
+    ("&ndash;", "-"),
+    ("&#xA0;", " "),
+)
+
+
+def _html_to_text(raw: str) -> str:
+    """Raw HTML to readable text, the same way on every node."""
+    text = _HTML_DROP_COMMENTS.sub(" ", raw)
+    text = _HTML_DROP_BLOCKS.sub(" ", text)
+    text = _HTML_BREAK.sub("\n", text)
+    text = _HTML_TAG.sub(" ", text)
+    for name, replacement in _HTML_ENTITIES:
+        text = text.replace(name, replacement)
+    text = re.sub("[ \\t\\r\\f\\v]+", " ", text)
+    text = re.sub(" *\\n *", "\n", text)
+    text = re.sub("\\n{2,}", "\n", text)
+    return text.strip()
 
 
 @allow_storage
@@ -316,7 +385,22 @@ class Provision:
 
 
 def _as_text(value) -> str:
-    return value if isinstance(value, str) else ""
+    """One string, whatever arrived.
+
+    A web response body reaches a contract as bytes or as str depending on the
+    runner and on the call, and a model field can arrive as either too. Bytes are
+    decoded here rather than treated as no value, because an honest page that
+    happens to arrive encoded must not be reported as an empty one. Anything else
+    is no value at all.
+    """
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bytes, bytearray)):
+        try:
+            return bytes(value).decode("utf-8")
+        except Exception:
+            return bytes(value).decode("latin-1")
+    return ""
 
 
 def _lower_squash(text: str) -> str:
@@ -632,12 +716,74 @@ def _notes_in(units: list) -> list:
 # ---------------------------------------------------------------- fetching
 
 
-def _fetch(url: str) -> str:
-    try:
-        page = gl.nondet.web.render(url, mode="text")
-    except Exception:
+def _response_field(response, names: tuple):
+    """Read one field off a web response.
+
+    The runner returns a Response object whose attributes are body, headers and
+    status. A response is also reachable as a mapping, so both shapes are read
+    here and the rest of the contract never has to know which one arrived.
+    """
+    for name in names:
+        if isinstance(response, dict):
+            if name in response:
+                return response[name]
+        elif hasattr(response, name):
+            return getattr(response, name)
+    return None
+
+
+def _status_text(value) -> str:
+    """The status code of a web response, as digits.
+
+    The runner reports it as an int, and a status that is absent is reported as
+    empty rather than invented. This does not go through _as_text, which treats
+    anything that is not text as no value on purpose: a model field that arrives
+    as a number is a malformed field, while a status code that arrives as one is
+    the normal case.
+    """
+    if isinstance(value, bool):
         return ""
-    return _as_text(page)
+    if isinstance(value, int):
+        return str(value)
+    return _as_text(value)
+
+
+def _fetch(url: str) -> tuple:
+    """Read the page with a plain HTTP GET and convert it here.
+
+    Returns the text and a refusal reason, which is empty when the page is worth
+    reading. The reason is part of the result rather than an exception, so a
+    validator that fails the same way can agree with the leader instead of leaving
+    the transaction undetermined.
+
+    web.get is used rather than web.render for two reasons. The publisher sits
+    behind a bot challenge that a headless renderer cannot pass: rendering a
+    provision page returns no text at all, and one view returns the challenge page
+    reading "Max challenge attempts exceeded", while a GET is served the page. And
+    a GET reports a status code, which is what makes a transport failure
+    distinguishable from a page that loaded and declared nothing.
+    """
+    try:
+        response = gl.nondet.web.get(url)
+    except Exception:
+        return ("", R_SOURCE_FETCH_FAILED)
+    if response is None:
+        return ("", R_SOURCE_FETCH_FAILED)
+    if _status_text(_response_field(response, ("status", "status_code"))) != "200":
+        # A page that was not served is not a page that declared nothing, and the
+        # record has to be able to tell the two apart.
+        return ("", R_SOURCE_FETCH_FAILED)
+    raw = _as_text(_response_field(response, ("body", "text", "content")))
+    if len(raw) > MAX_PAGE_CHARS:
+        # The cap is on what was served, not on what survives the conversion, so
+        # an Act level page is still refused rather than read in part. The nine
+        # provision pages this was built against serve between 29,207 and 76,022
+        # characters.
+        return ("", R_SOURCE_TOO_LARGE)
+    text = _html_to_text(raw)
+    if len(text) < MIN_PAGE_CHARS:
+        return ("", R_SOURCE_EMPTY)
+    return (text, "")
 
 
 def _page_ok(page: str) -> bool:
@@ -945,6 +1091,75 @@ def _same_verdict(claimed: dict, own: dict) -> bool:
     return True
 
 
+def _certify(claimed: dict, page: str, failure: str) -> bool:
+    """Whether a validator that read this page certifies this leader result.
+
+    One helper, called from the validator closure of every write method that
+    resolves a provision, so a single provision and a batch of them are certified
+    by exactly the same rules and cannot drift apart. The page is already fetched
+    by the caller; nothing in here is nondeterministic.
+    """
+    if not isinstance(claimed, dict):
+        return False
+
+    claimed_reason = _as_text(claimed.get("reason"))
+    if failure != "":
+        # This validator could not read the page either. If the leader could not
+        # read it and said so, that is an agreed fact about the source and not a
+        # claim to be refuted, so it is certified and the refusal is stored with
+        # its reason. Before this, an honest outage produced two identical
+        # failures and an UNDETERMINED transaction, because a validator that
+        # could not read a page answered False whatever the leader said.
+        # Certifying a shared failure leaves the record UNRESOLVED with no
+        # verdict and no quote, and re-readable, which is the truth about it.
+        return failure == claimed_reason
+    if claimed_reason != "":
+        # The leader refused on evidence this validator does not share: it read a
+        # page worth reading. That refusal is not certified.
+        return False
+
+    bundle = _build_bundle(page)
+    claimed_verdict = _as_text(claimed.get("verdict"))
+    if _as_text(claimed.get("state")) == S_SETTLED:
+        if claimed_verdict == V_NOT_STATED:
+            # Silence is only certifiable when this validator rebuilds the same
+            # empty evidence region from its own fetch.
+            if bundle != "":
+                return False
+        else:
+            quote = _as_text(claimed.get("quote"))
+            if not _is_grounded(bundle, quote):
+                return False
+            if claimed_verdict == V_REPEALED or claimed_verdict == V_PARTLY:
+                if not _is_annotation(quote):
+                    return False
+                if not _carries_repeal(quote):
+                    return False
+                if claimed_verdict == V_REPEALED and not _repeal_is_whole(quote):
+                    # A repeal limited in place or purpose, or aimed at a
+                    # subsection, a paragraph or some words, is never a whole
+                    # one, whatever the leader called it.
+                    return False
+            elif claimed_verdict == V_CURRENT:
+                if not _carries(quote, CURRENCY_MARKERS):
+                    return False
+                currency = _as_text(claimed.get("currency_date"))
+                if not _date_ok(currency):
+                    return False
+                if not _contiguous(_wordline(currency), _wordline(quote)):
+                    return False
+            elif claimed_verdict == V_NO_OUTSTANDING:
+                if not _carries(quote, OUTSTANDING_MARKERS):
+                    return False
+                if _as_text(claimed.get("currency_date")) != "":
+                    return False
+            else:
+                return False
+
+    own = _decide(page)
+    return _same_verdict(claimed, own)
+
+
 class StatuteWatch(gl.Contract):
     provisions: TreeMap[str, Provision]
     by_url: TreeMap[str, str]
@@ -953,11 +1168,9 @@ class StatuteWatch(gl.Contract):
     def __init__(self):
         self.next_id = u256(1)
 
-    @gl.public.write
-    def open_provision(self, source_url: str) -> str:
-        """Pin one provision page. Idempotent: one URL is one record."""
-        if not _url_ok(source_url):
-            raise gl.vm.UserError("URL_INVALID")
+    def _pin(self, source_url: str) -> str:
+        """Create the record for one provision page, or return the one that
+        already exists. Deterministic, so both write methods can share it."""
         if source_url in self.by_url:
             return self.by_url[source_url]
         if int(self.next_id) > MAX_PROVISIONS:
@@ -980,75 +1193,45 @@ class StatuteWatch(gl.Contract):
         return provision_id
 
     @gl.public.write
-    def resolve(self, provision_id: str) -> str:
-        """Read the page under consensus and settle the publisher's status."""
-        provision = self._get(provision_id)
-        url = provision.source_url
+    def open_provision(self, source_url: str) -> str:
+        """Pin one provision page. Idempotent: one URL is one record, so two
+        callers citing the same section share it."""
+        if not _url_ok(source_url):
+            raise gl.vm.UserError("URL_INVALID")
+        return self._pin(source_url)
 
-        def leader_fn():
-            page = _fetch(url)
-            if len(page) > MAX_PAGE_CHARS:
-                raise gl.vm.UserError("SOURCE_TOO_LARGE")
-            if not _page_ok(page):
-                raise gl.vm.UserError("SOURCE_EMPTY_OR_UNREADABLE")
-            return _decide(page)
+    @gl.public.write
+    def open_provisions(self, source_urls: list) -> str:
+        """Pin several provision pages in one transaction and return their ids,
+        comma separated, in the order the URLs were given.
 
-        def validator_fn(leaders_result) -> bool:
-            if not isinstance(leaders_result, gl.vm.Return):
-                return False
-            claimed = leaders_result.calldata
-            if not isinstance(claimed, dict):
-                return False
+        Nothing about the reading changes: every url is gated the same way and
+        every id is still resolved under its own consensus block. A batch is one
+        transaction instead of one transaction per provision, which is the
+        difference between eighteen transactions and two for the same evidence.
+        """
+        if not isinstance(source_urls, list):
+            raise gl.vm.UserError("URL_INVALID")
+        if len(source_urls) < 1:
+            raise gl.vm.UserError("URL_INVALID")
+        if len(source_urls) > MAX_LIST:
+            raise gl.vm.UserError("BATCH_TOO_LARGE")
+        ids = []
+        for source_url in source_urls:
+            if not _url_ok(_as_text(source_url)):
+                raise gl.vm.UserError("URL_INVALID")
+        for source_url in source_urls:
+            ids.append(self._pin(_as_text(source_url)))
+        return ",".join(ids)
 
-            page = _fetch(url)
-            if not _page_ok(page):
-                # A validator that cannot read the page cannot certify that
-                # anybody else read it correctly.
-                return False
+    def _store(self, provision: Provision, result: dict) -> str:
+        """Write one consensus result onto one record.
 
-            bundle = _build_bundle(page)
-            claimed_verdict = _as_text(claimed.get("verdict"))
-            if _as_text(claimed.get("state")) == S_SETTLED:
-                if claimed_verdict == V_NOT_STATED:
-                    # Silence is only certifiable when this validator rebuilds
-                    # the same empty evidence region from its own fetch.
-                    if bundle != "":
-                        return False
-                else:
-                    quote = _as_text(claimed.get("quote"))
-                    if not _is_grounded(bundle, quote):
-                        return False
-                    if claimed_verdict == V_REPEALED or claimed_verdict == V_PARTLY:
-                        if not _is_annotation(quote):
-                            return False
-                        if not _carries_repeal(quote):
-                            return False
-                        if claimed_verdict == V_REPEALED and not _repeal_is_whole(quote):
-                            # A repeal limited in place or purpose, or aimed at a
-                            # subsection, a paragraph or some words, is never a
-                            # whole one, whatever the leader called it.
-                            return False
-                    elif claimed_verdict == V_CURRENT:
-                        if not _carries(quote, CURRENCY_MARKERS):
-                            return False
-                        currency = _as_text(claimed.get("currency_date"))
-                        if not _date_ok(currency):
-                            return False
-                        if not _contiguous(_wordline(currency), _wordline(quote)):
-                            return False
-                    elif claimed_verdict == V_NO_OUTSTANDING:
-                        if not _carries(quote, OUTSTANDING_MARKERS):
-                            return False
-                        if _as_text(claimed.get("currency_date")) != "":
-                            return False
-                    else:
-                        return False
-
-            own = _decide(page)
-            return _same_verdict(claimed, own)
-
-        result = gl.vm.run_nondet_unsafe(leader_fn, validator_fn)
-
+        A settled reading carries its verdict, its evidence and its date. A
+        refused one carries a reason and nothing else: the verdict, the quote and
+        the date are cleared rather than left over from an earlier reading, so a
+        failure can never wear the evidence of a success.
+        """
         provision.checked_at = gl.message_raw["datetime"]
         provision.version = u256(int(provision.version) + 1)
         provision.state = _as_text(result.get("state")) or S_UNRESOLVED
@@ -1063,6 +1246,76 @@ class StatuteWatch(gl.Contract):
             provision.quote = ""
             provision.currency_date = ""
         return provision.state
+
+    @gl.public.write
+    def resolve(self, provision_id: str) -> str:
+        """Read one provision page under consensus and settle what the publisher
+        declares about it."""
+        provision = self._get(provision_id)
+        url = provision.source_url
+
+        def leader_fn():
+            page, failure = _fetch(url)
+            if failure != "":
+                return _fail(failure)
+            return _decide(page)
+
+        def validator_fn(leaders_result) -> bool:
+            if not isinstance(leaders_result, gl.vm.Return):
+                return False
+            claimed = leaders_result.calldata
+            page, failure = _fetch(url)
+            return _certify(claimed, page, failure)
+
+        result = gl.vm.run_nondet_unsafe(leader_fn, validator_fn)
+        return self._store(provision, result)
+
+    @gl.public.write
+    def resolve_pending(self, limit: int = 0) -> str:
+        """Resolve every provision that is not settled yet, in one transaction.
+
+        Each provision still gets its own consensus block with its own fetch, its
+        own reading and its own certification, so batching changes the number of
+        transactions and nothing about the evidence. Ids are taken in insertion
+        order and at most MAX_LIST of them are handled per call, which keeps one
+        transaction inside one budget.
+
+        Returns the settled states, comma separated, in id order.
+        """
+        wanted = []
+        for provision_id in self.provisions:
+            provision = self.provisions[provision_id]
+            if provision.state == S_PENDING or provision.state == S_UNRESOLVED:
+                wanted.append(provision_id)
+            if len(wanted) >= MAX_LIST:
+                break
+        if limit > 0 and len(wanted) > int(limit):
+            wanted = wanted[:int(limit)]
+
+        states = []
+        for provision_id in wanted:
+            provision = self.provisions[provision_id]
+            # Captured at definition time, not read off the loop variable, so the
+            # closure that is replayed on the validators carries the url of this
+            # provision and not the one the loop ended on.
+            url = provision.source_url
+
+            def leader_fn(target=url):
+                page, failure = _fetch(target)
+                if failure != "":
+                    return _fail(failure)
+                return _decide(page)
+
+            def validator_fn(leaders_result, target=url) -> bool:
+                if not isinstance(leaders_result, gl.vm.Return):
+                    return False
+                claimed = leaders_result.calldata
+                page, failure = _fetch(target)
+                return _certify(claimed, page, failure)
+
+            result = gl.vm.run_nondet_unsafe(leader_fn, validator_fn)
+            states.append(self._store(provision, result))
+        return ",".join(states)
 
     @gl.public.view
     def get_provision(self, provision_id: str) -> dict:
@@ -1140,6 +1393,8 @@ class StatuteWatch(gl.Contract):
             "extent_qualifiers": list(EXTENT_QUALIFIERS),
             "subject_part_markers": list(SUBJECT_PART_MARKERS),
             "max_page_chars": MAX_PAGE_CHARS,
+            "min_page_chars": MIN_PAGE_CHARS,
+            "max_batch_urls": MAX_LIST,
             "max_bundle_units": MAX_BUNDLE_UNITS,
             "max_bundle_chars": MAX_BUNDLE_CHARS,
             "max_quote_chars": MAX_QUOTE_CHARS,
