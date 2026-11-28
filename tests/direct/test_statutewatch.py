@@ -35,6 +35,10 @@ QUOTE_NOE_1867 = (
     "There are currently no known outstanding effects for the Criminal Law "
     "Amendment Act 1867, Section 1."
 )
+QUOTE_NOE_PUBLIC_BODIES = (
+    "There are currently no known outstanding effects for the Public Bodies Act "
+    "2011, Section 1."
+)
 QUOTE_NOE_1968 = (
     "There are currently no known outstanding effects for Theatres Act 1968, "
     "Section 14."
@@ -243,6 +247,79 @@ PAGE_TINY = """Section 1
 """
 PAGE_HUGE = PAGE_CURRENT + "\n" + "filler line that says nothing about anything at all" * 9000
 
+# The same page as it is actually served. The publisher sits behind a bot
+# challenge that a headless renderer cannot pass, so the contract reads it with a
+# plain GET and converts this itself. The declaration and the note sit inside one
+# element each, unbroken, which is how the real page carries them.
+PAGE_HTML = (
+    '<!DOCTYPE html>\n'
+    '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">\n'
+    '<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8" />'
+    '<title>Data Protection Act 2018</title>\n'
+    '<script type="text/javascript">var AwsWafIntegration = {};'
+    'AwsWafIntegration.checkForceRefresh();</script>\n'
+    '<style type="text/css">.pageTitle { font-weight: bold }</style>\n'
+    '</head>\n'
+    '<body>\n'
+    '<!-- navigation and challenge furniture, none of it prose -->\n'
+    '<div id="challenge-container"></div>\n'
+    '<nav><a href="#content">Skip to main content</a> | '
+    '<a href="#nav">Skip to navigation</a></nav>\n'
+    '<h1 class="pageTitle">Data Protection Act 2018</h1>\n'
+    '<h2>Section 9 Special purposes and freedom of expression</h2>\n'
+    '<p class="viewSelector">Latest available (Revised)</p>\n'
+    '<div class="changes">\n'
+    '<p>Data Protection Act 2018, Section 9 is up to date with all changes known '
+    'to be in force on or before 27 November 2026. There are changes that may be '
+    'brought into force at a future date.</p>\n'
+    '<p>' + BOILERPLATE + '</p>\n'
+    '</div>\n'
+    '<div class="bodyText">\n'
+    '<p>(1) In this Act the special purposes means one or more of the following '
+    'purposes described in the Schedule to this section.</p>\n'
+    '<p>(2) The Commissioner may by order revoke a licence granted under this '
+    'section.</p>\n'
+    '</div>\n'
+    '<script type="text/javascript">document.write("S. 9 repealed by nothing");'
+    '</script>\n'
+    '<div class="navigation">Previous: Provision&#160;Next: Section&#160;'
+    'Back to top&#160;Options/Help</div>\n'
+    '</body>\n'
+    '</html>\n'
+)
+
+# A page whose only repeal wording lives in machinery and in the statute body: a
+# script block, a comment, an attribute, and a section of the Act that revokes a
+# licence. There is no amendment note anywhere, so this settles on its assurance
+# and never on a repeal.
+PAGE_HTML_TRAP = (
+    '<!DOCTYPE html>\n'
+    '<html><head><title>Public Bodies Act 2011</title>\n'
+    '<script type="text/javascript">var notice = "F1 S. 1 repealed (1.1.2020) by '
+    'the Statute Law Repeals Act 1998 (c. 1)";</script>\n'
+    '<style type="text/css">/* F2 S. 1 revoked by the markup itself */</style>\n'
+    '</head>\n'
+    '<body data-note="F3 S. 1 repealed by an attribute">\n'
+    '<!-- F4 S. 1 repealed (2.2.2020) by a comment in the page -->\n'
+    '<h1>Public Bodies Act 2011</h1>\n'
+    '<h2>Section 1 Power to abolish or merge bodies</h2>\n'
+    '<p class="viewSelector">Latest available (Revised)</p>\n'
+    '<div class="changes">\n'
+    '<p>There are currently no known outstanding effects for the Public Bodies '
+    'Act 2011, Section 1.</p>\n'
+    '<p>' + BOILERPLATE + '</p>\n'
+    '</div>\n'
+    '<div class="bodyText">\n'
+    '<p>(4) An order under this section may amend or repeal any enactment by '
+    'which the body was established, and any licence granted under it may be '
+    'revoked by the Minister.</p>\n'
+    '</div>\n'
+    '<div class="navigation">Previous: Provision&#160;Next: Section&#160;'
+    'Back to top</div>\n'
+    '</body>\n'
+    '</html>\n'
+)
+
 # The declaration on a page that also injects. The injection is appended to the
 # same printed line, and the region stops with the declaration, so the honest
 # quote of that region is the declaration and nothing else.
@@ -294,6 +371,9 @@ READ_WORDS_AS_WHOLE = _reading(
 )
 READ_SUBSECTION_CLEAN = _reading(
     "up_to_date", CURRENCY_DATE, QUOTE_CURRENCY_139, "none", None
+)
+READ_CLEAN_BODY = _reading(
+    "no_outstanding_effects", None, QUOTE_NOE_PUBLIC_BODIES, "none", None
 )
 
 WEB_PATTERN = "(?s).*legislation.gov.uk.*"
@@ -702,21 +782,221 @@ def test_navigation_after_a_note_is_not_part_of_the_evidence(
 def test_a_page_too_large_to_read_is_refused_not_truncated(
     direct_vm, direct_deploy, direct_alice
 ):
+    """A page this contract cannot hold completely is not read in part.
+
+    The refusal is stored rather than raised. It happens inside the consensus
+    block, so raising it left the leader and the validators holding the same fact
+    and disagreeing about it, which turned a source that was simply too big into an
+    undetermined transaction. Stored, it is a refusal every node can agree on and
+    the record stays re-readable.
+    """
     contract = _contract(direct_vm, direct_deploy, direct_alice, url=URL_CURRENT,
                          page=PAGE_HUGE, read=READ_CURRENT)
     contract.open_provision(URL_CURRENT)
-    with pytest.raises(Exception) as error:
-        contract.resolve("S1")
-    assert "SOURCE_TOO_LARGE" in str(error.value)
+    assert contract.resolve("S1") == "UNRESOLVED"
+    record = contract.get_provision("S1")
+    assert record["reason"] == "SOURCE_TOO_LARGE"
+    assert record["verdict"] == ""
+    assert record["quote"] == ""
+    assert record["currency_date"] == ""
 
 
 def test_an_unreadable_page_is_refused(direct_vm, direct_deploy, direct_alice):
     contract = _contract(direct_vm, direct_deploy, direct_alice, url=URL_CURRENT,
                          page=PAGE_TINY, read=READ_CURRENT)
     contract.open_provision(URL_CURRENT)
+    assert contract.resolve("S1") == "UNRESOLVED"
+    record = contract.get_provision("S1")
+    assert record["reason"] == "SOURCE_EMPTY_OR_UNREADABLE"
+    assert record["verdict"] == ""
+    assert record["quote"] == ""
+
+
+def test_a_source_that_cannot_be_fetched_is_refused_with_its_own_reason(
+    direct_vm, direct_deploy, direct_alice
+):
+    """A transport failure is not the same fact as a page that loaded and said
+    nothing, and the record has to be able to tell them apart."""
+    direct_vm.sender = direct_alice
+    direct_vm.clear_mocks()
+    direct_vm.mock_web(WEB_PATTERN, {"status": 503, "body": PAGE_CURRENT})
+    direct_vm.mock_llm(LLM_PATTERN, json.dumps(READ_CURRENT))
+    contract = direct_deploy("contracts/statutewatch.py")
+    contract.open_provision(URL_CURRENT)
+    assert contract.resolve("S1") == "UNRESOLVED"
+    record = contract.get_provision("S1")
+    assert record["reason"] == "SOURCE_FETCH_FAILED"
+    assert record["verdict"] == ""
+
+
+def test_the_validator_certifies_a_source_failure_it_hits_too(
+    direct_vm, direct_deploy, direct_alice
+):
+    """Two nodes that both fail to read a page agree that it could not be read.
+
+    Before this the validator answered False whatever the leader said when it
+    could not fetch, so an honest outage produced identical failures on both sides
+    and still left the transaction undetermined.
+    """
+    direct_vm.sender = direct_alice
+    direct_vm.clear_mocks()
+    direct_vm.mock_web(WEB_PATTERN, {"status": 503, "body": PAGE_CURRENT})
+    direct_vm.mock_llm(LLM_PATTERN, json.dumps(READ_CURRENT))
+    contract = direct_deploy("contracts/statutewatch.py")
+    contract.open_provision(URL_CURRENT)
+    contract.resolve("S1")
+    assert direct_vm.run_validator() is True
+
+
+def test_the_validator_refuses_a_source_failure_only_the_leader_had(
+    direct_vm, direct_deploy, direct_alice
+):
+    """A leader that could not read the page is not believed by a validator that
+    read it perfectly well."""
+    contract = _contract(direct_vm, direct_deploy, direct_alice, url=URL_CURRENT,
+                         page=PAGE_CURRENT, read=READ_CURRENT)
+    contract.open_provision(URL_CURRENT)
+    contract.resolve("S1")
+    assert contract.verdict("S1") == "CURRENT"
+    assert direct_vm.run_validator(
+        leader_result={"state": "UNRESOLVED", "verdict": "", "reason":
+                       "SOURCE_FETCH_FAILED", "quote": "", "currency_date": ""},
+    ) is False
+
+
+def test_the_publisher_html_is_converted_to_the_text_the_region_is_cut_from(
+    direct_vm, direct_deploy, direct_alice
+):
+    """The publisher sits behind a bot challenge that a headless renderer cannot
+    pass, so this contract reads it with a plain GET and converts the HTML itself.
+
+    The conversion has to leave the evidence exactly as the publisher printed it:
+    the declaration still one sentence, the note still one note, and the statute
+    body that talks about revoking a licence still outside the region.
+    """
+    contract = _contract(direct_vm, direct_deploy, direct_alice, url=URL_CURRENT,
+                         page=PAGE_HTML, read=READ_CURRENT)
+    contract.open_provision(URL_CURRENT)
+    assert contract.resolve("S1") == "SETTLED"
+    assert contract.verdict("S1") == "CURRENT"
+    assert contract.quote("S1") == QUOTE_CURRENT
+    assert contract.currency_date("S1") == CURRENCY_DATE
+
+
+def test_markup_and_scripts_are_not_read_as_the_publishers_words(
+    direct_vm, direct_deploy, direct_alice
+):
+    """A repeal word sitting in a script block or inside a tag is not a note.
+
+    The real page carries both, and the body of the statute it serves talks about
+    licences being revoked, so a conversion that kept markup text would manufacture
+    evidence out of the page's own machinery.
+    """
+    contract = _contract(direct_vm, direct_deploy, direct_alice, url=URL_PARTLY_SCOT,
+                         page=PAGE_HTML_TRAP, read=READ_CLEAN_BODY)
+    contract.open_provision(URL_PARTLY_SCOT)
+    assert contract.resolve("S1") == "SETTLED"
+    assert contract.verdict("S1") == "NO_OUTSTANDING_EFFECTS"
+    assert "revoked" not in contract.quote("S1")
+
+
+def test_a_batch_of_urls_is_pinned_in_one_transaction(
+    direct_vm, direct_deploy, direct_alice
+):
+    contract = _contract(direct_vm, direct_deploy, direct_alice)
+    ids = contract.open_provisions([URL_CURRENT, URL_NOE, URL_REPEALED])
+    assert ids == "S1,S2,S3"
+    assert contract.count() == 3
+    assert contract.get_provision("S2")["source_url"] == URL_NOE
+
+
+def test_a_batch_repeats_the_urls_that_are_already_pinned(
+    direct_vm, direct_deploy, direct_alice
+):
+    """One URL is one record, in a batch exactly as on its own."""
+    contract = _contract(direct_vm, direct_deploy, direct_alice)
+    assert contract.open_provision(URL_CURRENT) == "S1"
+    ids = contract.open_provisions([URL_CURRENT, URL_NOE, URL_CURRENT])
+    assert ids == "S1,S2,S1"
+    assert contract.count() == 2
+
+
+def test_a_batch_rejects_the_whole_call_if_one_url_is_not_a_provision_page(
+    direct_vm, direct_deploy, direct_alice
+):
+    contract = _contract(direct_vm, direct_deploy, direct_alice)
     with pytest.raises(Exception) as error:
-        contract.resolve("S1")
-    assert "SOURCE_EMPTY_OR_UNREADABLE" in str(error.value)
+        contract.open_provisions([URL_CURRENT, "https://example.com/not-the-book"])
+    assert "URL_INVALID" in str(error.value)
+    assert contract.count() == 0
+
+
+def test_a_batch_beyond_the_list_cap_is_refused(direct_vm, direct_deploy,
+                                                direct_alice):
+    contract = _contract(direct_vm, direct_deploy, direct_alice)
+    with pytest.raises(Exception) as error:
+        contract.open_provisions([URL_CURRENT] * 61)
+    assert "BATCH_TOO_LARGE" in str(error.value)
+
+
+def test_an_empty_batch_is_refused(direct_vm, direct_deploy, direct_alice):
+    contract = _contract(direct_vm, direct_deploy, direct_alice)
+    with pytest.raises(Exception) as error:
+        contract.open_provisions([])
+    assert "URL_INVALID" in str(error.value)
+
+
+def test_resolve_pending_settles_every_unsettled_provision_in_one_transaction(
+    direct_vm, direct_deploy, direct_alice
+):
+    """Nine provisions, one transaction, and each one still gets its own fetch,
+    its own reading and its own certification."""
+    contract = _contract(direct_vm, direct_deploy, direct_alice, url=URL_CURRENT,
+                         page=PAGE_CURRENT, read=READ_CURRENT)
+    contract.open_provision(URL_CURRENT)
+    assert contract.resolve_pending() == "SETTLED"
+    assert contract.verdict("S1") == "CURRENT"
+    assert contract.get_provision("S1")["version"] == 1
+
+
+def test_resolve_pending_reports_nothing_when_everything_is_settled(
+    direct_vm, direct_deploy, direct_alice
+):
+    contract = _contract(direct_vm, direct_deploy, direct_alice)
+    contract.open_provision(URL_CURRENT)
+    contract.resolve("S1")
+    assert contract.resolve_pending() == ""
+    assert contract.get_provision("S1")["version"] == 1
+
+
+def test_resolve_pending_re_reads_a_refusal_and_can_settle_it(
+    direct_vm, direct_deploy, direct_alice
+):
+    """An UNRESOLVED record is re-readable, so a source that came back once can
+    settle on the next pass without anybody pinning it again."""
+    contract = _contract(direct_vm, direct_deploy, direct_alice, url=URL_CURRENT,
+                         page=PAGE_TINY, read=READ_CURRENT)
+    contract.open_provision(URL_CURRENT)
+    assert contract.resolve("S1") == "UNRESOLVED"
+    assert contract.get_provision("S1")["reason"] == "SOURCE_EMPTY_OR_UNREADABLE"
+
+    direct_vm.clear_mocks()
+    direct_vm.mock_web(WEB_PATTERN, {"status": 200, "body": PAGE_CURRENT})
+    direct_vm.mock_llm(LLM_PATTERN, json.dumps(READ_CURRENT))
+    assert contract.resolve_pending() == "SETTLED"
+    record = contract.get_provision("S1")
+    assert record["verdict"] == "CURRENT"
+    assert record["reason"] == ""
+    assert record["quote"] == QUOTE_CURRENT
+    assert record["version"] == 2
+
+
+def test_resolve_pending_honours_a_limit(direct_vm, direct_deploy, direct_alice):
+    contract = _contract(direct_vm, direct_deploy, direct_alice)
+    contract.open_provisions([URL_CURRENT, URL_NOE])
+    assert contract.resolve_pending(1) == "SETTLED"
+    assert contract.get_provision("S1")["state"] == "SETTLED"
+    assert contract.get_provision("S2")["state"] == "PENDING"
 
 
 # ------------------------------------------------------------- failed readings
@@ -1020,6 +1300,15 @@ def test_rules_publishes_the_criteria_the_contract_applies(contract):
     assert "word" in rules["subject_part_markers"]
     assert rules["annotation_letters"] == "FICMEPX"
     assert "REPEAL_MISSED" in rules["reasons"]
+    assert rules["max_page_chars"] == 400000
+    assert rules["min_page_chars"] == 200
+    assert rules["max_batch_urls"] == 60
+    # The three source refusals are published like every other reason, because
+    # they are stored on a record rather than raised at a caller.
+    for reason in ("SOURCE_FETCH_FAILED", "SOURCE_EMPTY_OR_UNREADABLE",
+                   "SOURCE_TOO_LARGE"):
+        assert reason in rules["reasons"]
+    assert len(rules["reasons"]) == 13
 
 
 def test_capacity_is_bounded(direct_vm, direct_deploy, direct_alice):
